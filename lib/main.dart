@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'providers/app_providers.dart';
-import 'screens/app_shell_screen.dart';
+import 'screens/app_entry_screen.dart';
 import 'services/local_storage_service.dart';
 import 'utils/app_theme.dart';
 
@@ -35,7 +35,7 @@ class NutriScanApp extends ConsumerWidget {
       themeMode: mode,
       theme: AppTheme.light(),
       darkTheme: AppTheme.dark(),
-      home: const AppShellScreen(),
+      home: const AppEntryScreen(),
     );
   }
 }

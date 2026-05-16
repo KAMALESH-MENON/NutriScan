@@ -1,0 +1,47 @@
+CREATE EXTENSION IF NOT EXISTS "pgcrypto";
+
+CREATE TABLE IF NOT EXISTS users (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  email TEXT NOT NULL UNIQUE,
+  password_hash TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS food_items (
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  id TEXT NOT NULL,
+  barcode TEXT NOT NULL,
+  name TEXT NOT NULL,
+  calories DOUBLE PRECISION NOT NULL,
+  protein DOUBLE PRECISION NOT NULL,
+  carbs DOUBLE PRECISION NOT NULL,
+  fat DOUBLE PRECISION NOT NULL,
+  quantity INTEGER NOT NULL,
+  image_url TEXT NOT NULL,
+  timestamp TIMESTAMPTZ NOT NULL,
+  brand TEXT,
+  serving_size TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (user_id, id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_food_items_user_timestamp
+  ON food_items (user_id, timestamp DESC);
+
+CREATE TABLE IF NOT EXISTS goals (
+  user_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  calories DOUBLE PRECISION NOT NULL,
+  protein DOUBLE PRECISION NOT NULL,
+  carbs DOUBLE PRECISION NOT NULL,
+  fat DOUBLE PRECISION NOT NULL,
+  water_ml INTEGER NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS water_logs (
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  day DATE NOT NULL,
+  value_ml INTEGER NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (user_id, day)
+);
