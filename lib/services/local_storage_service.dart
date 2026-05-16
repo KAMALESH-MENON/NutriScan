@@ -46,6 +46,33 @@ class LocalStorageService {
     await foodLogBox.delete(id);
   }
 
+  Future<void> replaceFoodItemsForDate(
+    DateTime date,
+    List<FoodItem> items,
+  ) async {
+    final dayStart = DateTime(date.year, date.month, date.day);
+    final dayEnd = dayStart.add(const Duration(days: 1));
+
+    final keysToDelete = foodLogBox.values
+        .where(
+          (item) =>
+              item.timestamp.isAfter(
+                dayStart.subtract(const Duration(milliseconds: 1)),
+              ) &&
+              item.timestamp.isBefore(dayEnd),
+        )
+        .map((item) => item.id)
+        .toList();
+
+    for (final key in keysToDelete) {
+      await foodLogBox.delete(key);
+    }
+
+    for (final item in items) {
+      await foodLogBox.put(item.id, item);
+    }
+  }
+
   List<FoodItem> getFoodItemsForDate(DateTime date) {
     final dayStart = DateTime(date.year, date.month, date.day);
     final dayEnd = dayStart.add(const Duration(days: 1));
@@ -94,5 +121,26 @@ class LocalStorageService {
   Future<void> saveWaterMlForDate(DateTime date, int value) async {
     final key = 'water_${date.toIso8601String().split('T').first}';
     await appSettingsBox.put(key, value);
+  }
+
+  String? readAuthToken() {
+    return appSettingsBox.get('auth_token') as String?;
+  }
+
+  String? readAuthEmail() {
+    return appSettingsBox.get('auth_email') as String?;
+  }
+
+  Future<void> saveAuthSession({
+    required String token,
+    required String email,
+  }) async {
+    await appSettingsBox.put('auth_token', token);
+    await appSettingsBox.put('auth_email', email);
+  }
+
+  Future<void> clearAuthSession() async {
+    await appSettingsBox.delete('auth_token');
+    await appSettingsBox.delete('auth_email');
   }
 }
