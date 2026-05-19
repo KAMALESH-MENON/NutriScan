@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/daily_goals.dart';
 import '../models/food_item.dart';
+import '../services/backend_api_service.dart';
 import '../services/local_storage_service.dart';
 import '../services/open_food_facts_service.dart';
 import '../utils/mock_data.dart';
@@ -19,9 +20,152 @@ final openFoodFactsServiceProvider = Provider<OpenFoodFactsService>((ref) {
   return OpenFoodFactsService();
 });
 
+final backendApiServiceProvider = Provider<BackendApiService>((ref) {
+  return BackendApiService();
+});
+
 final selectedDateProvider = StateProvider<DateTime>((ref) {
   final now = DateTime.now();
   return DateTime(now.year, now.month, now.day);
+});
+
+class AuthState {
+  const AuthState({
+    required this.isInitialized,
+    required this.isLoading,
+    this.token,
+    this.email,
+    this.errorMessage,
+  });
+
+  final bool isInitialized;
+  final bool isLoading;
+  final String? token;
+  final String? email;
+  final String? errorMessage;
+
+  bool get isAuthenticated => (token ?? '').isNotEmpty;
+
+  AuthState copyWith({
+    bool? isInitialized,
+    bool? isLoading,
+    String? token,
+    String? email,
+    String? errorMessage,
+    bool clearToken = false,
+    bool clearEmail = false,
+    bool clearError = false,
+  }) {
+    return AuthState(
+      isInitialized: isInitialized ?? this.isInitialized,
+      isLoading: isLoading ?? this.isLoading,
+      token: clearToken ? null : (token ?? this.token),
+      email: clearEmail ? null : (email ?? this.email),
+      errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
+    );
+  }
+
+  static const AuthState initial = AuthState(
+    isInitialized: false,
+    isLoading: false,
+  );
+}
+
+class AuthNotifier extends StateNotifier<AuthState> {
+  AuthNotifier(this._ref) : super(AuthState.initial);
+
+  final Ref _ref;
+
+  Future<void> initialize() async {
+    final storage = _ref.read(localStorageServiceProvider);
+    final token = storage.readAuthToken();
+    final email = storage.readAuthEmail();
+
+    state = state.copyWith(
+      isInitialized: true,
+      token: token,
+      email: email,
+      clearError: true,
+    );
+  }
+
+  Future<bool> login({required String email, required String password}) async {
+    state = state.copyWith(isLoading: true, clearError: true);
+    try {
+      final response = await _ref
+          .read(backendApiServiceProvider)
+          .login(email: email, password: password);
+
+      await _ref
+          .read(localStorageServiceProvider)
+          .saveAuthSession(token: response.token, email: response.email);
+
+      state = state.copyWith(
+        isInitialized: true,
+        isLoading: false,
+        token: response.token,
+        email: response.email,
+        clearError: true,
+      );
+      return true;
+    } catch (error) {
+      state = state.copyWith(
+        isLoading: false,
+        errorMessage: error.toString(),
+        clearToken: true,
+      );
+      return false;
+    }
+  }
+
+  Future<bool> register({
+    required String email,
+    required String password,
+  }) async {
+    state = state.copyWith(isLoading: true, clearError: true);
+    try {
+      final response = await _ref
+          .read(backendApiServiceProvider)
+          .register(email: email, password: password);
+
+      await _ref
+          .read(localStorageServiceProvider)
+          .saveAuthSession(token: response.token, email: response.email);
+
+      state = state.copyWith(
+        isInitialized: true,
+        isLoading: false,
+        token: response.token,
+        email: response.email,
+        clearError: true,
+      );
+      return true;
+    } catch (error) {
+      state = state.copyWith(
+        isLoading: false,
+        errorMessage: error.toString(),
+        clearToken: true,
+      );
+      return false;
+    }
+  }
+
+  Future<void> logout() async {
+    await _ref.read(localStorageServiceProvider).clearAuthSession();
+    state = state.copyWith(
+      isInitialized: true,
+      isLoading: false,
+      clearToken: true,
+      clearEmail: true,
+      clearError: true,
+    );
+  }
+}
+
+final authProvider = StateNotifierProvider<AuthNotifier, AuthState>((ref) {
+  final notifier = AuthNotifier(ref);
+  unawaited(notifier.initialize());
+  return notifier;
 });
 
 class ThemeModeNotifier extends StateNotifier<ThemeMode> {
@@ -45,24 +189,62 @@ class DailyLogNotifier extends StateNotifier<AsyncValue<List<FoodItem>>> {
 
   Future<void> loadForDate(DateTime date) async {
     state = const AsyncValue.loading();
+
+    final storage = _ref.read(localStorageServiceProvider);
+    final authState = _ref.read(authProvider);
+
     try {
-      final storage = _ref.read(localStorageServiceProvider);
+      if (authState.isAuthenticated) {
+        final token = authState.token!;
+        final items = await _ref
+            .read(backendApiServiceProvider)
+            .fetchFoodItemsForDate(authToken: token, date: date);
+        await storage.replaceFoodItemsForDate(date, items);
+        state = AsyncValue.data(items);
+        return;
+      }
+
       final items = storage.getFoodItemsForDate(date);
       state = AsyncValue.data(items);
     } catch (error, stack) {
+      final fallback = storage.getFoodItemsForDate(date);
+      if (fallback.isNotEmpty) {
+        state = AsyncValue.data(fallback);
+        return;
+      }
       state = AsyncValue.error(error, stack);
     }
   }
 
   Future<void> addFoodItem(FoodItem foodItem) async {
     final storage = _ref.read(localStorageServiceProvider);
+    final authState = _ref.read(authProvider);
     await storage.addFoodItem(foodItem);
+
+    if (authState.isAuthenticated) {
+      try {
+        await _ref
+            .read(backendApiServiceProvider)
+            .upsertFoodItem(authToken: authState.token!, item: foodItem);
+      } catch (_) {}
+    }
+
     await loadForDate(_ref.read(selectedDateProvider));
   }
 
   Future<void> deleteFoodItem(String id) async {
     final storage = _ref.read(localStorageServiceProvider);
+    final authState = _ref.read(authProvider);
     await storage.deleteFoodItem(id);
+
+    if (authState.isAuthenticated) {
+      try {
+        await _ref
+            .read(backendApiServiceProvider)
+            .deleteFoodItem(authToken: authState.token!, id: id);
+      } catch (_) {}
+    }
+
     await loadForDate(_ref.read(selectedDateProvider));
   }
 
@@ -115,12 +297,37 @@ class GoalsNotifier extends StateNotifier<DailyGoals> {
 
   Future<void> load() async {
     final storage = _ref.read(localStorageServiceProvider);
+    final authState = _ref.read(authProvider);
+
+    if (authState.isAuthenticated) {
+      try {
+        final remoteGoals = await _ref
+            .read(backendApiServiceProvider)
+            .fetchGoals(authToken: authState.token!);
+        if (remoteGoals != null) {
+          await storage.saveGoals(remoteGoals);
+          state = remoteGoals;
+          return;
+        }
+      } catch (_) {}
+    }
+
     state = storage.readGoals();
   }
 
   Future<void> save(DailyGoals goals) async {
     final storage = _ref.read(localStorageServiceProvider);
+    final authState = _ref.read(authProvider);
     await storage.saveGoals(goals);
+
+    if (authState.isAuthenticated) {
+      try {
+        await _ref
+            .read(backendApiServiceProvider)
+            .saveGoals(authToken: authState.token!, goals: goals);
+      } catch (_) {}
+    }
+
     state = goals;
   }
 }
@@ -136,19 +343,57 @@ class WaterIntakeNotifier extends StateNotifier<int> {
 
   Future<void> load(DateTime date) async {
     final storage = _ref.read(localStorageServiceProvider);
+    final authState = _ref.read(authProvider);
+
+    if (authState.isAuthenticated) {
+      try {
+        final remoteValue = await _ref
+            .read(backendApiServiceProvider)
+            .fetchWaterForDate(authToken: authState.token!, date: date);
+        await storage.saveWaterMlForDate(date, remoteValue);
+        state = remoteValue;
+        return;
+      } catch (_) {}
+    }
+
     state = storage.readWaterMlForDate(date);
   }
 
   Future<void> add(int value, DateTime date) async {
     final storage = _ref.read(localStorageServiceProvider);
+    final authState = _ref.read(authProvider);
     state += value;
+    if (state < 0) {
+      state = 0;
+    }
     await storage.saveWaterMlForDate(date, state);
+
+    if (authState.isAuthenticated) {
+      try {
+        await _ref.read(backendApiServiceProvider).saveWaterForDate(
+          authToken: authState.token!,
+          date: date,
+          valueMl: state,
+        );
+      } catch (_) {}
+    }
   }
 
   Future<void> reset(DateTime date) async {
     final storage = _ref.read(localStorageServiceProvider);
+    final authState = _ref.read(authProvider);
     state = 0;
     await storage.saveWaterMlForDate(date, 0);
+
+    if (authState.isAuthenticated) {
+      try {
+        await _ref.read(backendApiServiceProvider).saveWaterForDate(
+          authToken: authState.token!,
+          date: date,
+          valueMl: 0,
+        );
+      } catch (_) {}
+    }
   }
 }
 
