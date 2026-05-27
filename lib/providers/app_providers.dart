@@ -416,3 +416,7 @@ final weeklyItemsProvider = FutureProvider.autoDispose<List<FoodItem>>((
       .read(localStorageServiceProvider)
       .getFoodItemsInRange(weekStart, weekEnd);
 });
+
+final onboardingCompleteProvider = StateProvider<bool>((ref) {
+  return ref.read(localStorageServiceProvider).isOnboardingComplete();
+});

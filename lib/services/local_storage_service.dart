@@ -143,4 +143,12 @@ class LocalStorageService {
     await appSettingsBox.delete('auth_token');
     await appSettingsBox.delete('auth_email');
   }
+
+  bool isOnboardingComplete() {
+    return appSettingsBox.get('onboarding_complete', defaultValue: false) as bool;
+  }
+
+  Future<void> setOnboardingComplete() async {
+    await appSettingsBox.put('onboarding_complete', true);
+  }
 }
